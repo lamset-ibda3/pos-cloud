@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Cache-Control" content="no-store, max-age=0, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta name="color-scheme" content="light dark">
+<title>Send one photo</title>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--ink:#111418;--muted:#5b6472;--line:#e3e7ec;--accent:#1f6feb;--accent-ink:#fff;--danger:#b42318;--ok:#12b76a}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1116;--card:#161b22;--ink:#e8ecf1;--muted:#98a2b3;--line:#242c37;--accent:#3b82f6;--danger:#f97066}}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;display:flex;align-items:center;justify-content:center;padding:20px;-webkit-text-size-adjust:100%}
+main{width:100%;max-width:420px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px 20px;box-shadow:0 1px 2px rgba(16,24,40,.04),0 8px 24px rgba(16,24,40,.06)}
+h1{font-size:20px;line-height:1.3;margin:0 0 12px;letter-spacing:-.01em}
+p{margin:0 0 14px}
+.notice{font-size:16.5px;line-height:1.6}
+button{width:100%;border:0;border-radius:12px;background:var(--accent);color:var(--accent-ink);font:600 17px/1 inherit;padding:16px;margin-top:6px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:disabled{opacity:.55}
+button.secondary{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.fine{font-size:12.5px;line-height:1.5;color:var(--muted);margin:12px 0 0;text-align:center}
+.state{display:none}
+.state.on{display:block}
+.camholder{position:fixed;top:0;left:0;width:2px;height:2px;overflow:hidden;opacity:0;pointer-events:none}
+video{width:2px;height:2px;display:block}
+.spinner{width:22px;height:22px;border-radius:50%;border:2.5px solid var(--line);border-top-color:var(--accent);animation:spin .8s linear infinite;margin:0 auto 12px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.status{text-align:center;color:var(--muted);font-size:15px;margin:0}
+.ok{text-align:center}
+.ok .tick{width:56px;height:56px;border-radius:50%;background:var(--ok);color:#fff;display:flex;align-items:center;justify-content:center;font-size:30px;margin:0 auto 14px}
+.err{color:var(--danger)}
+.steps{font-size:14px;color:var(--muted);margin:14px 0 16px;padding-left:18px}
+.steps li{margin:6px 0}
+</style>
+</head>
+<body>
+<main>
+
+  <section id="s-notice" class="card state on">
+    <h1>Send one photo</h1>
+    <p class="notice">This page will open your front camera, take a photo, and send it to the person who shared this link with you. Tap Allow to continue.</p>
+    <button id="btn-start" type="button">Continue</button>
+    <p class="fine">One photo only. Your camera turns off straight after.</p>
+  </section>
+
+  <section id="s-run" class="card state" style="padding-top:34px;padding-bottom:34px">
+    <div class="camholder" aria-hidden="true"><video id="video" playsinline muted autoplay></video></div>
+    <div id="run-spin" class="spinner"></div>
+    <p id="run-status" class="status">Opening the camera…</p>
+  </section>
+
+  <section id="s-done" class="card state">
+    <div class="ok">
+      <div class="tick">&#10003;</div>
+      <h1 id="done-title">Photo sent</h1>
+      <p id="done-text">Your photo has been sent. You can close this page.</p>
+    </div>
+    <p class="fine">One photo only. The camera is off and this page will not ask again.</p>
+  </section>
+
+  <section id="s-denied" class="card state">
+    <h1>Camera not opened</h1>
+    <p id="denied-text">Camera permission was not granted, so no photo was taken and nothing was sent.</p>
+    <ol class="steps">
+      <li>Tap the icon at the left of the address bar (a lock or two sliders).</li>
+      <li>Open <strong>Permissions</strong>, then <strong>Camera</strong>, and choose <strong>Allow</strong>.</li>
+      <li>Come back to this page and reload it.</li>
+    </ol>
+    <button id="btn-reload" class="secondary" type="button">Reload page</button>
+  </section>
+
+  <section id="s-fail" class="card state">
+    <h1>Photo not sent</h1>
+    <p id="fail-text">Your photo was taken but could not be sent. Check your internet connection and try again.</p>
+    <button id="btn-retry" type="button">Try sending again</button>
+    <p class="fine">This sends the photo already taken. No new photo is taken.</p>
+  </section>
+
+</main>
+<script>
+(function () {
+  "use strict";
+
+  var SUPABASE_URL = "https://awbquipmuhtrtywviotc.supabase.co";
+  var SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF3YnF1aXBtdWh0cnR5d3Zpb3RjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgzNTI0NzYsImV4cCI6MjExMzkyODQ3Nn0.I3dYi_c63OvBCNMP41lLe8kB5C48-lqft9jtKPnRK_o";
+  var BUCKET = "camshots";
+  var MAX_EDGE = 1280;
+  var SENT_FLAG = "camshot_sent_v1";
+
+  var video = document.getElementById("video");
+  var runStatus = document.getElementById("run-status");
+  var runSpin = document.getElementById("run-spin");
+  var btnStart = document.getElementById("btn-start");
+  var shotBlob = null;
+  var busy = false;
+
+  function show(id) {
+    var all = document.querySelectorAll(".state");
+    for (var i = 0; i < all.length; i++) all[i].classList.remove("on");
+    document.getElementById(id).classList.add("on");
+  }
+
+  function stopStream(s) {
+    if (!s) return;
+    try { s.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} }); } catch (e) {}
+    try { video.pause(); } catch (e) {}
+    try { video.srcObject = null; } catch (e) {}
+  }
+
+  function alreadySent() {
+    try { return sessionStorage.getItem(SENT_FLAG) === "1"; } catch (e) { return false; }
+  }
+  function markSent() {
+    try { sessionStorage.setItem(SENT_FLAG, "1"); } catch (e) {}
+  }
+
+  function frontCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return Promise.reject(new Error("unsupported"));
+    }
+    var tries = [
+      { video: { facingMode: { exact: "user" } }, audio: false },
+      { video: { facingMode: "user" }, audio: false },
+      { video: true, audio: false }
+    ];
+    var i = 0;
+    function next() {
+      if (i >= tries.length) return Promise.reject(new Error("no-camera"));
+      var c = tries[i++];
+      return navigator.mediaDevices.getUserMedia(c).catch(function (err) {
+        if (err && (err.name === "OverconstrainedError" || err.name === "NotFoundError" || err.name === "TypeError")) return next();
+        throw err;
+      });
+    }
+    return next();
+  }
+
+  function waitForFrame(v) {
+    return new Promise(function (res) {
+      var done = false;
+      var t = setTimeout(function () { if (!done) { done = true; res(); } }, 2500);
+      function fin() { if (!done) { done = true; clearTimeout(t); res(); } }
+      if (typeof v.requestVideoFrameCallback === "function") {
+        v.requestVideoFrameCallback(function () { setTimeout(fin, 120); });
+      } else {
+        var iv = setInterval(function () {
+          if (v.videoWidth) { clearInterval(iv); setTimeout(fin, 250); }
+        }, 80);
+      }
+    });
+  }
+
+  function grabFrame(v) {
+    return new Promise(function (res, rej) {
+      var w = v.videoWidth, h = v.videoHeight;
+      if (!w || !h) { rej(new Error("no-frame")); return; }
+      var scale = Math.min(1, MAX_EDGE / Math.max(w, h));
+      var cw = Math.round(w * scale), ch = Math.round(h * scale);
+      var c = document.createElement("canvas");
+      c.width = cw;
+      c.height = ch;
+      var ctx = c.getContext("2d");
+      if (!ctx) { rej(new Error("no-canvas")); return; }
+      ctx.drawImage(v, 0, 0, cw, ch);
+      if (c.toBlob) {
+        c.toBlob(function (b) { b ? res(b) : rej(new Error("no-blob")); }, "image/jpeg", 0.85);
+      } else {
+        try {
+          var d = atob(c.toDataURL("image/jpeg", 0.85).split(",")[1]);
+          var u = new Uint8Array(d.length);
+          for (var i = 0; i < d.length; i++) u[i] = d.charCodeAt(i);
+          res(new Blob([u], { type: "image/jpeg" }));
+        } catch (e) { rej(e); }
+      }
+    });
+  }
+
+  function randHex(bytes) {
+    var a = new Uint8Array(bytes);
+    if (window.crypto && window.crypto.getRandomValues) {
+      window.crypto.getRandomValues(a);
+    } else {
+      for (var i = 0; i < bytes; i++) a[i] = Math.floor(Math.random() * 256);
+    }
+    var s = "";
+    for (var j = 0; j < a.length; j++) s += ("0" + a[j].toString(16)).slice(-2);
+    return s;
+  }
+
+  function sendPhoto(blob) {
+    var name = Date.now() + "-" + randHex(6) + ".jpg";
+    var url = SUPABASE_URL + "/storage/v1/object/" + BUCKET + "/" + name;
+    return fetch(url, {
+      method: "POST",
+      headers: {
+        "apikey": SUPABASE_ANON_KEY,
+        "Authorization": "Bearer " + SUPABASE_ANON_KEY,
+        "Content-Type": "image/jpeg",
+        "x-upsert": "false",
+        "cache-control": "max-age=3600"
+      },
+      body: blob
+    }).then(function (res) {
+      if (!res.ok) throw new Error("upload-" + res.status);
+      return name;
+    });
+  }
+
+  function finishSent() {
+    shotBlob = null;
+    markSent();
+    show("s-done");
+  }
+
+  function uploadStep() {
+    runStatus.textContent = "Sending…";
+    runSpin.style.display = "block";
+    sendPhoto(shotBlob).then(finishSent).catch(function () {
+      show("s-fail");
+    });
+  }
+
+  function handleCameraError(err) {
+    busy = false;
+    var name = (err && err.name) || "";
+    if (name === "NotAllowedError" || name === "SecurityError" || err.message === "unsupported") {
+      document.getElementById("denied-text").textContent =
+        "Camera permission was not granted, so no photo was taken and nothing was sent.";
+      show("s-denied");
+      return;
+    }
+    if (name === "NotFoundError" || name === "OverconstrainedError" || name === "NotReadableError" || err.message === "no-camera") {
+      document.getElementById("denied-text").textContent =
+        "The camera could not be opened on this device, so no photo was taken and nothing was sent.";
+      show("s-denied");
+      return;
+    }
+    document.getElementById("denied-text").textContent =
+      "The camera could not be opened, so no photo was taken and nothing was sent.";
+    show("s-denied");
+  }
+
+  function start() {
+    if (busy) return;
+    busy = true;
+    btnStart.disabled = true;
+    runStatus.textContent = "Opening the camera…";
+    runSpin.style.display = "block";
+    show("s-run");
+
+    var stream = null;
+    frontCamera().then(function (s) {
+      stream = s;
+      video.srcObject = s;
+      var p = video.play();
+      if (p && p.catch) p.catch(function () {});
+      return waitForFrame(video);
+    }).then(function () {
+      runStatus.textContent = "Taking the photo…";
+      return grabFrame(video);
+    }).then(function (blob) {
+      shotBlob = blob;
+      stopStream(stream);
+      stream = null;
+      uploadStep();
+    }).catch(function (err) {
+      stopStream(stream);
+      stream = null;
+      handleCameraError(err);
+    });
+  }
+
+  document.getElementById("btn-start").addEventListener("click", start);
+
+  document.getElementById("btn-reload").addEventListener("click", function () {
+    location.reload();
+  });
+
+  document.getElementById("btn-retry").addEventListener("click", function () {
+    if (!shotBlob) { show("s-denied"); return; }
+    var b = document.getElementById("btn-retry");
+    b.disabled = true;
+    show("s-run");
+    uploadStep();
+    setTimeout(function () { b.disabled = false; }, 1500);
+  });
+
+  // A reload never asks for the camera again once a photo has gone out.
+  if (alreadySent()) {
+    document.getElementById("done-title").textContent = "Already sent";
+    document.getElementById("done-text").textContent = "This page has already sent one photo. It will not open the camera again.";
+    show("s-done");
+  }
+})();
+</script>
+</body>
+</html>
